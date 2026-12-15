@@ -43,6 +43,20 @@
       <div class="content-columns">
         <div class="reading-grid-wrap"><div id="reading-grid" class="reading-grid"></div></div>
         <aside class="sidebar" id="study-tools">
+          <div id="study-switch">
+            <button id="analysis-tab" aria-pressed="true">Analysis</button>
+            <button id="commentary-tab" aria-pressed="false">Commentary</button>
+          </div>
+          <section id="commentary" hidden>
+            <div class="comment-nav">
+              <button id="comment-prev" aria-label="Previous verse">‹</button>
+              <strong id="comment-ref"></strong>
+              <button id="comment-next" aria-label="Next verse">›</button>
+              <button id="comment-wide" aria-pressed="false">Expand</button>
+            </div>
+            <div id="comment-authors"></div>
+            <div id="comment-text" aria-live="polite"></div>
+          </section>
           <details class="panel" id="sentiment-panel">
             <summary>Tone <span class="panel-count" id="sentiment-count"></span></summary>
             <p class="panel-hint">Overall tone of this passage (VADER lexicon-based &mdash; click a word below to see why)</p>

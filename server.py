@@ -17,6 +17,7 @@ Run with `make run` (after `make setup`).
 """
 
 import json
+import commentary
 import os
 import re
 import sys
@@ -750,6 +751,18 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_file(os.path.join(STATIC_DIR, "app.js"), "application/javascript")
             elif parsed.path == "/style.css":
                 self._send_file(os.path.join(STATIC_DIR, "style.css"), "text/css")
+            elif parsed.path == "/api/commentary":
+                ref = parse_reference(query.get("ref", [""])[0])
+                if not ref or not ref["verse_start"] or ref["chapter"] != ref["chapter_end"] or ref["verse_start"] != ref["verse_end"]:
+                    self._send_json({"error": "Select one verse."}, status=400)
+                    return
+                self._send_json(commentary.lookup(ref))
+            elif parsed.path == "/api/commentary/search":
+                term = query.get("q", [""])[0].strip()
+                if not term or len(term) > 120:
+                    self._send_json({"error": "Enter 1–120 characters."}, status=400)
+                    return
+                self._send_json(commentary.lookup(query=term))
             elif parsed.path == "/api/books":
                 self._send_json(BOOKS)
             elif parsed.path == "/api/glossary":

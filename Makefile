@@ -81,3 +81,7 @@ open: start
 
 clean:
 	rm -rf data/cache/*
+
+.PHONY: commentaries
+commentaries:
+	uv run python commentary.py
