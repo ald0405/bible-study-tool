@@ -13,7 +13,7 @@
   <header class="topbar">
     <h1>Bible Study Tool</h1>
     <form id="search-form" autocomplete="off">
-      <input id="search-input" type="text" placeholder="Search a passage, e.g. Eph 1:1-14, John 3:16, Psalm 23" />
+      <input id="search-input" aria-label="Search a passage" type="text" placeholder="Search a passage, e.g. Eph 1:1-14, John 3:16, Psalm 23" />
       <button type="submit">Search Passage</button>
     </form>
     <button id="theme-toggle" class="theme-toggle" type="button" aria-pressed="false">Dark mode</button>
@@ -32,11 +32,17 @@
 
     <div id="passage-view" class="passage-view hidden">
       <h2 id="passage-title"></h2>
+      <div id="reader-controls">
+        <div id="modes" role="group" aria-label="Reading mode">
+          <button>Read</button><button>Compare</button><button>Study</button>
+        </div>
+        <button id="tools-toggle" aria-controls="study-tools">Study tools</button>
+      </div>
       <div id="translation-picker" class="translation-picker"></div>
       <div id="structure-minimap" class="structure-minimap hidden"></div>
       <div class="content-columns">
         <div class="reading-grid-wrap"><div id="reading-grid" class="reading-grid"></div></div>
-        <aside class="sidebar">
+        <aside class="sidebar" id="study-tools">
           <details class="panel" id="summary-panel">
             <summary>Summary <span class="panel-count" id="summary-count"></span></summary>
             <p class="panel-hint">A short synthesis of everything on this page &mdash; the passage's real sections, its recurring themes, why it reaches for the scriptures it quotes, and what it is trying to get you to believe. Written by Claude on request, so nothing runs until you press Run.</p>
@@ -95,6 +101,13 @@
 
   <div id="tooltip" class="tooltip hidden"></div>
 
+  <dialog id="verse-dialog" aria-labelledby="action-title">
+    <button id="dismiss" aria-label="Close">×</button>
+    <h3 id="action-title"></h3>
+    <div id="actions"></div>
+    <div id="action-body"></div>
+    <div id="feedback" role="status"></div>
+  </dialog>
   <footer class="attribution">
     <p>Scripture quotations marked ESV are from the ESV® Bible (The Holy Bible, English Standard Version®), copyright &copy; 2001 by Crossway, a publishing ministry of Good News Publishers. Used by permission. All rights reserved.</p>
     <p>The Holy Bible, New International Version® NIV® Copyright &copy; 1973, 1978, 1984, 2011 by Biblica, Inc.® Used by Permission of Biblica, Inc.® All rights reserved worldwide.</p>
