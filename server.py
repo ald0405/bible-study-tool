@@ -636,6 +636,7 @@ def build_passage_response(ref):
             "refs": citation["refs"],
             "title": citation["title"],
             "is_quotation": citation["is_quotation"],
+            "headline_ref": headline,
             "preview": crossref_text(headline, max_verses=1, max_len=110) if headline else None,
         }
         key = verse_id(citation["chapter"], citation["verse"])

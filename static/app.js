@@ -214,7 +214,7 @@ function rangesToHtml(text, ranges, breaks) {
       html += `<mark>${inner}</mark>`;
     } else if (r.kind === "quotation") {
       const refsAttr = escapeHtml(r.refs.join("|"));
-      html += `<span class="ot-quote" data-refs="${refsAttr}" data-title="${escapeHtml(r.title)}">${inner}</span>`;
+      html += `<span class="ot-quote" role="button" tabindex="0" data-refs="${refsAttr}" data-title="${escapeHtml(r.title)}">${inner}</span>`;
     } else if (r.kind === "woc") {
       html += `<span class="woc-text" title="Words of Christ">${inner}</span>`;
     } else if (r.kind === "agency-verb") {
@@ -261,7 +261,7 @@ function subtractRanges(base, subtract) {
 // already claims the same text — same pattern as the woc/quotation carve-out.
 function buildBaseRanges(verseId) {
   const quotations = (citationByVerse[verseId] || []).map((q) => ({ ...q, kind: "quotation" }));
-  const discourse = (discourseByVerse[verseId] || []).map((d) => ({ ...d, kind: "discourse" }));
+  const discourse = mode !== "Study" ? [] : (discourseByVerse[verseId] || []).map((d) => ({ ...d, kind: "discourse" }));
   let woc = (wocByVerse[verseId] || []).map((w) => ({ ...w, kind: "woc" }));
   woc = subtractRanges(woc, quotations);
   const foreground = [...quotations, ...discourse, ...woc];
@@ -272,7 +272,7 @@ function buildBaseRanges(verseId) {
   let wash = [];
   if (agencyToggleOn) wash = agencyByVerse[verseId] || [];
   else if (sentimentToggleOn) wash = sentimentByVerse[verseId] || [];
-  wash = subtractRanges(wash, foreground);
+  wash = mode === "Study" ? subtractRanges(wash, foreground) : [];
 
   return [...foreground, ...wash].sort((a, b) => a.start - b.start);
 }
@@ -389,37 +389,33 @@ document.addEventListener("click", (e) => {
   }
 });
 
-// Clicking a highlighted OT/NT quotation shows what it's quoting and lets
-// you jump straight there. Delegated (rather than a listener per span)
-// because these spans are generated as HTML strings, not built as DOM nodes.
-document.addEventListener("click", (e) => {
-  const jumpBtn = e.target.closest(".tooltip-jump");
-  if (jumpBtn) {
-    e.stopPropagation();
-    hideTooltip();
-    loadPassage(jumpBtn.dataset.ref, { context: true });
-    return;
-  }
-  const quoteEl = e.target.closest(".ot-quote");
-  if (quoteEl) {
-    e.stopPropagation();
-    const refs = quoteEl.dataset.refs.split("|");
-    const primary = refs[0];
-    showTooltip(
-      quoteEl,
-      `<strong>${escapeHtml(quoteEl.dataset.title)}</strong><br>` +
-        `<button class="tooltip-jump" data-ref="${escapeHtml(primary)}">Jump to ${escapeHtml(primary)} →</button>`
-    );
+document.addEventListener("click", e => {
+  const quote = e.target.closest(".ot-quote");
+  if (quote && getSelection().isCollapsed) {
+    const refs = quote.dataset.refs.split("|");
+    showActions(quote, "Quotation", []);
+    refs.forEach(ref => addAction(ref, () => preview(ref, "Quotation")));
+    preview(refs[0], "Quotation");
   }
 });
 
-async function loadPassage(ref, { context } = {}) {
+let requestNumber = 0;
+history.scrollRestoration = "manual";
+async function loadPassage(ref, { context, restoring = false } = {}) {
+  const ticket = ++requestNumber;
+  const saved = history.state;
+  if (!restoring && currentData && !els.view.classList.contains("hidden")) {
+    history.replaceState({ selected, y: scrollY, x: els.grid.parentElement.scrollLeft }, "");
+  }
+  dialog.close();
+  if (narrow.matches) toolsOpen = false;
   showState("loading");
   hideTooltip();
   try {
     const url = `/api/passage?ref=${encodeURIComponent(ref)}${context ? "&context=1" : ""}`;
     const resp = await fetch(url);
     const data = await resp.json();
+    if (ticket !== requestNumber) return;
     if (!resp.ok) {
       throw new Error(data.error || "Something went wrong");
     }
@@ -428,15 +424,22 @@ async function loadPassage(ref, { context } = {}) {
     // widened the range to show context reloads/back-navigates to that same
     // widened range, not back to the single verse in isolation
     currentRef = data.reference.display;
-    location.hash = encodeURIComponent(currentRef);
+    const hash = "#" + encodeURIComponent(currentRef);
+    if (!restoring && hash !== location.hash) history.pushState(null, "", hash);
+    els.input.value = currentRef;
+    selected = null;
     render(data);
     showState("view");
-    if (data.reference.target_verse) {
+    els.grid.parentElement.scrollLeft = saved && restoring ? saved.x || 0 : 0;
+    window.scrollTo(0, restoring ? saved?.y || 0 : 0);
+    if (restoring && saved?.selected) selectVerse(saved.selected);
+    else if (data.reference.target_verse) {
       selectVerse(data.reference.target_verse);
       const cell = document.querySelector(`.verse-cell[data-verse="${data.reference.target_verse}"]`);
-      if (cell) cell.scrollIntoView({ behavior: "smooth", block: "center" });
+      revealVerse(cell);
     }
   } catch (err) {
+    if (ticket !== requestNumber) return;
     els.error.textContent = err.message;
     showState("error");
   }
@@ -499,6 +502,24 @@ function render(data) {
 
 function renderTranslationPicker() {
   els.translationPicker.innerHTML = "";
+  updateControls();
+  if (mode === "Read") {
+    const picker = document.createElement("select");
+    picker.setAttribute("aria-label", "Translation");
+    for (const code of COLUMNS) {
+      const option = new Option(COLUMN_LABELS[code], code);
+      option.disabled = !currentData.translations[code]?.length;
+      picker.add(option);
+    }
+    picker.value = readingCode();
+    picker.onchange = () => {
+      preferred = picker.value;
+      localStorage.setItem("readingCode", preferred);
+      redraw();
+    };
+    els.translationPicker.append(picker);
+    return;
+  }
   const label = document.createElement("span");
   label.className = "picker-label";
   label.textContent = "Translations:";
@@ -521,7 +542,7 @@ function renderTranslationPicker() {
         activeColumns.delete(code);
       }
       saveActiveColumns();
-      renderGrid(currentData);
+      redraw();
     });
 
     wrap.appendChild(checkbox);
@@ -533,8 +554,9 @@ function renderTranslationPicker() {
 function renderGrid(data) {
   const grid = els.grid;
   grid.innerHTML = "";
+  requestAnimationFrame(pinHeaders);
 
-  const visibleColumns = COLUMNS.filter((c) => activeColumns.has(c));
+  const visibleColumns = mode === "Read" ? [readingCode()] : COLUMNS.filter((c) => activeColumns.has(c));
 
   if (verseIds.length === 0) return;
 
@@ -545,7 +567,7 @@ function renderGrid(data) {
   // multi-chapter passage possible at all — the numbers restart at each
   // boundary — and it also copes with a verse missing from the middle.
   const sectionAt = {}; // verse id -> the section it opens
-  if (structureToggleOn && sections.length > 1) {
+  if (mode === "Study" && structureToggleOn && sections.length > 1) {
     sections.forEach((section, i) => { if (i > 0) sectionAt[section.start] = section; });
   }
 
@@ -623,7 +645,7 @@ function renderGrid(data) {
   });
 
   visibleColumns.forEach((c, colIdx) => {
-    data.translations[c].forEach((v) => {
+    (data.translations[c] || []).forEach((v) => {
       const cell = document.createElement("div");
       cell.className = "verse-cell";
       if (v.poetry) cell.classList.add("poetry");
@@ -639,6 +661,10 @@ function renderGrid(data) {
       const badge = document.createElement("span");
       badge.className = "verse-badge";
       badge.textContent = v.number;
+      badge.tabIndex = 0;
+      badge.setAttribute("role", "button");
+      badge.setAttribute("aria-label", c + " " + v.id + " actions");
+      cell.classList.toggle("selected", selected === v.id);
       cell.appendChild(badge);
 
       const textSpan = document.createElement("span");
@@ -657,6 +683,9 @@ function renderGrid(data) {
       notes.forEach((note, idx) => {
         const marker = document.createElement("sup");
         marker.className = "note-marker";
+        marker.tabIndex = 0;
+        marker.setAttribute("role", "button");
+        marker.setAttribute("aria-label", "Footnote");
         marker.textContent = "†";
         marker.addEventListener("click", (e) => {
           e.stopPropagation();
@@ -665,10 +694,21 @@ function renderGrid(data) {
         cell.appendChild(marker);
       });
 
-      cell.addEventListener("click", () => selectVerse(v.id));
+      cell.addEventListener("click", e => {
+        if (e.target.closest(".ot-quote") || !getSelection().isCollapsed) return;
+        verseActions(badge, v, c);
+      });
       grid.appendChild(cell);
     });
   });
+  if (mode === "Read" || narrow.matches) {
+    // Flow in verse order, retaining chapter, paragraph and section dividers.
+    const rows = [...grid.children].sort((a,b) => Number(a.style.gridRow) - Number(b.style.gridRow));
+    for (const row of rows) {
+      if (row.matches(".col-header")) row.remove();
+      else grid.append(row);
+    }
+  }
 }
 
 // Marks el as the only ".selected" match for selector within the document —
@@ -680,40 +720,52 @@ function selectOnly(selector, el) {
   el.classList.add("selected");
 }
 
+function revealVerse(cell) {
+  if (!cell) return;
+  if (narrow.matches && toolsOpen) {
+    toolsOpen = false;
+    updateControls();
+  }
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  cell.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block: "center" });
+}
+
 function selectVerse(id) {
   document.querySelectorAll(".verse-cell.selected").forEach((el) => el.classList.remove("selected"));
   document.querySelectorAll(`.verse-cell[data-verse="${id}"]`).forEach((el) => el.classList.add("selected"));
   renderCrossrefs(id);
-  // the sidebar scrolls internally (see .sidebar in style.css), so this
-  // brings Cross References into view within the sidebar itself rather than
-  // jumping the whole page and losing your place in the passage
-  document.getElementById("crossref-panel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  selected = id;
+}
+
+function referenceList(container, id) {
+  container.replaceChildren();
+  const entries = currentData.cross_references[id] || [];
+  if (!entries.length) container.textContent = "No references for " + id;
+  for (const entry of entries) {
+    const main = entry.headline_ref || entry.refs[0];
+    for (const ref of new Set([main, ...entry.refs])) {
+      if (!ref) continue;
+      const kind = entry.is_quotation && ref === main ? "Quotation" : "Related passage";
+      const btn = document.createElement("button");
+      btn.className = "crossref-item";
+      btn.textContent = ref + " · " + kind;
+      if (ref === main && entry.preview) {
+        const excerpt = document.createElement("div");
+        excerpt.className = "cr-preview";
+        excerpt.textContent = entry.preview + " — BSB";
+        btn.append(excerpt);
+      }
+      btn.onclick = () => {
+        if (!dialog.open) showActions(btn, ref, []);
+        preview(ref, kind);
+      };
+      container.append(btn);
+    }
+  }
 }
 
 function renderCrossrefs(id) {
-  const refs = currentData.cross_references[id];
-  if (!refs || refs.length === 0) {
-    els.crossrefList.innerHTML = `<p class="muted">No cross-references found for verse ${escapeHtml(verseLabel(id))}.</p>`;
-    return;
-  }
-  els.crossrefList.innerHTML = "";
-  refs.forEach((r) => {
-    const btn = document.createElement("button");
-    btn.className = "crossref-item";
-    const badge = r.is_quotation ? '<span class="cr-quote-badge">Quotation</span>' : "";
-    btn.innerHTML = `
-      <div class="cr-head">
-        <span class="cr-ref">${escapeHtml(r.refs.join("; "))} →</span>
-        ${badge}
-      </div>
-      ${r.preview ? `<div class="cr-preview">“${escapeHtml(r.preview)}” <span class="cr-source">— BSB</span></div>` : ""}
-    `;
-    btn.addEventListener("click", () => {
-      selectOnly(".crossref-item", btn);
-      if (r.refs[0]) loadPassage(r.refs[0], { context: true });
-    });
-    els.crossrefList.appendChild(btn);
-  });
+  referenceList(els.crossrefList, id);
 }
 
 function renderTerms(data) {
@@ -872,7 +924,7 @@ function renderSections() {
       selectOnly(".discourse-item", btn);
       selectVerse(section.start);
       const cell = document.querySelector(`.verse-cell[data-col="ESV"][data-verse="${section.start}"]`);
-      if (cell) cell.scrollIntoView({ behavior: "smooth", block: "center" });
+      revealVerse(cell);
     });
     els.discourseList.appendChild(btn);
   });
@@ -937,7 +989,7 @@ function renderDiscourseMarkers(data) {
         selectOnly(".discourse-item", btn);
         selectVerse(verses[0]);
         const cell = document.querySelector(`.verse-cell[data-col="ESV"][data-verse="${verses[0]}"]`);
-        if (cell) cell.scrollIntoView({ behavior: "smooth", block: "center" });
+        revealVerse(cell);
       });
       els.discourseList.appendChild(btn);
     });
@@ -970,7 +1022,7 @@ function buildMinimapSegment(range) {
   segment.addEventListener("click", () => {
     selectVerse(range.start);
     const cell = document.querySelector(`.verse-cell[data-col="ESV"][data-verse="${range.start}"]`);
-    if (cell) cell.scrollIntoView({ behavior: "smooth", block: "center" });
+    revealVerse(cell);
   });
 
   const rangeEl = document.createElement("div");
@@ -1097,7 +1149,7 @@ function applyHighlightRegex(regex, verseIdList) {
     el.innerHTML = rangesToHtml(text, ranges, esvBreaks[id]);
   });
   const firstCell = document.querySelector(`.verse-cell[data-col="ESV"][data-verse="${verseIdList[0]}"]`);
-  if (firstCell) firstCell.scrollIntoView({ behavior: "smooth", block: "center" });
+  revealVerse(firstCell);
 }
 
 // Toggles `rowEl` as the single active highlight row across both the Top
@@ -1159,8 +1211,8 @@ function buildXrefLink(link) {
   head.title = link.title;
   head.addEventListener("click", () => {
     selectOnly(".xconn-ref", head);
-    closeXrefMap();
-    loadPassage(link.ref, { context: true });
+    showActions(head, link.ref, []);
+    preview(link.ref, head.title || TIER_LABEL[link.tier] || "Parallel");
   });
   row.appendChild(head);
 
@@ -1214,7 +1266,8 @@ function renderXrefMap() {
     head.title = "Go to this verse";
     head.addEventListener("click", () => {
       selectOnly(".xconn-verse-head", head);
-      jumpToVerse(verseId);
+      selectVerse(verseId);
+      revealVerse(els.grid.querySelector(`[data-verse="${verseId}"]`));
     });
     block.appendChild(head);
 
@@ -1275,7 +1328,20 @@ function renderXrefMap() {
 els.xrefMapOpen.addEventListener("click", openXrefMap);
 els.xrefMapClose.addEventListener("click", closeXrefMap);
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && xrefMapIsOpen()) closeXrefMap();
+  if (dialog.open) return;
+  if (e.key === "Escape") {
+    if (!els.tooltip.classList.contains("hidden")) hideTooltip();
+    else if (xrefMapIsOpen()) closeXrefMap();
+    else if (narrow.matches) { toolsOpen = false; updateControls(); }
+  }
+  if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.target.matches("input,select,textarea")) {
+    e.preventDefault();
+    els.input.focus();
+  }
+  if (["Enter"," "].includes(e.key) && e.target.matches('[role="button"]')) {
+    e.preventDefault();
+    e.target.click();
+  }
 });
 
 // --- Who Acts ---------------------------------------------------------------
@@ -1425,13 +1491,157 @@ window.addEventListener("load", () => {
   }
 });
 
-// Browser back/forward changes location.hash without re-running our own
-// load logic — without this, the address bar updates but the passage on
-// screen doesn't. Guarded by currentRef so our own loadPassage()-driven hash
-// writes (which already loaded the content) don't trigger a redundant fetch.
-window.addEventListener("hashchange", () => {
-  const ref = decodeURIComponent(location.hash.slice(1));
-  if (!ref || ref === currentRef) return;
-  els.input.value = ref;
-  loadPassage(ref);
+window.addEventListener("popstate", () => {
+  if (location.hash) loadPassage(decodeURIComponent(location.hash.slice(1)), { restoring: true });
+  else {
+    ++requestNumber;
+    currentData = null;
+    currentRef = "";
+    dialog.close();
+    showState("empty");
+  }
 });
+
+const narrow = matchMedia("(max-width: 900px)");
+const modeButtons = [...document.querySelectorAll("#modes button")];
+const toolsButton = document.querySelector("#tools-toggle");
+let mode = localStorage.getItem("readerMode") || "Read";
+if (!modeButtons.some(b => b.textContent === mode)) mode = "Read";
+let preferred = localStorage.getItem("readingCode") || "ESV";
+let toolsOpen = !narrow.matches;
+let selected = null;
+
+function readingCode() {
+  return COLUMNS.includes(preferred) && currentData.translations[preferred]?.length ? preferred : "ESV";
+}
+
+function updateControls() {
+  els.view.dataset.mode = mode;
+  modeButtons.forEach(b => b.setAttribute("aria-pressed", b.textContent === mode));
+  toolsButton.hidden = mode !== "Study";
+  toolsButton.textContent = toolsOpen ? "Hide tools" : "Study tools";
+  toolsButton.setAttribute("aria-expanded", toolsOpen);
+  document.querySelector(".sidebar").classList.toggle("hidden", mode !== "Study" || !toolsOpen);
+}
+
+function redraw() {
+  if (!currentData) return;
+  const top = document.querySelector("#reader-controls").getBoundingClientRect().bottom;
+  const anchor = [...els.grid.querySelectorAll(".verse-cell")].find(c => c.getBoundingClientRect().bottom > top && c.getBoundingClientRect().top < innerHeight);
+  const offset = anchor?.getBoundingClientRect().top;
+  renderTranslationPicker();
+  renderGrid(currentData);
+  els.grid.parentElement.scrollLeft = 0;
+  const next = anchor && els.grid.querySelector('[data-verse="' + anchor.dataset.verse + '"]');
+  if (next && scrollY > 0) window.scrollBy(0, next.getBoundingClientRect().top - offset);
+  pinHeaders();
+}
+
+modeButtons.forEach(button => button.onclick = () => {
+  mode = button.textContent;
+  localStorage.setItem("readerMode", mode);
+  redraw();
+});
+toolsButton.onclick = () => {
+  toolsOpen = !toolsOpen;
+  updateControls();
+};
+narrow.onchange = () => { toolsOpen = !narrow.matches; redraw(); };
+
+// The horizontal scroll container prevents native sticky positioning.
+function pinHeaders() {
+  const headers = els.grid.querySelectorAll(".col-header");
+  if (!headers.length) return;
+  const bottom = document.querySelector("#reader-controls").getBoundingClientRect().bottom;
+  const dy = Math.max(0, Math.min(els.grid.offsetHeight - headers[0].offsetHeight, bottom - els.grid.getBoundingClientRect().top));
+  headers.forEach(h => h.style.transform = 'translateY(' + dy + 'px)');
+}
+window.addEventListener("scroll", pinHeaders, { passive: true });
+new ResizeObserver(([entry]) => {
+  document.documentElement.style.setProperty("--bar", entry.target.offsetHeight + "px");
+  pinHeaders();
+}).observe(document.querySelector(".topbar"));
+
+const dialog = document.querySelector("#verse-dialog");
+const bodyPanel = document.querySelector("#action-body");
+const feedback = document.querySelector("#feedback");
+const dismiss = document.querySelector("#dismiss");
+dismiss.onclick = () => dialog.close();
+dialog.onclick = e => {
+  if (e.target !== dialog) return;
+  const box = dialog.getBoundingClientRect();
+  if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) dialog.close();
+};
+
+function addAction(label, handler) {
+  const button = document.createElement("button");
+  button.textContent = label;
+  button.onclick = handler;
+  document.querySelector("#actions").append(button);
+}
+
+function showActions(origin, title, actions) {
+  hideTooltip();
+  origin.focus({ preventScroll: true });
+  document.querySelector("#action-title").textContent = title;
+  document.querySelector("#actions").replaceChildren();
+  bodyPanel.replaceChildren();
+  feedback.textContent = "";
+  actions.forEach(args => addAction(...args));
+  dialog.showModal();
+}
+
+async function copyValue(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+    feedback.textContent = "Copied";
+  } catch {
+    feedback.textContent = "Copy manually — " + value;
+  }
+}
+
+function verseActions(origin, verse, code) {
+  selectVerse(verse.id);
+  const ref = currentData.reference.book_name + " " + verse.id;
+  const url = new URL(location.href);
+  url.hash = encodeURIComponent(ref);
+  showActions(origin, ref + " · " + code, [
+    ["Copy", () => copyValue(verse.text + " — " + ref + " (" + code + ")")],
+    ["Compare", () => {
+      bodyPanel.replaceChildren();
+      for (const name of COLUMNS) {
+        const match = currentData.translations[name]?.find(v => v.id === verse.id);
+        const paragraph = document.createElement("p");
+        paragraph.textContent = name + " · " + (match?.text || "Unavailable");
+        bodyPanel.append(paragraph);
+      }
+    }],
+    ["References", () => referenceList(bodyPanel, verse.id)],
+    ["Share", () => copyValue(url.href)]
+  ]);
+}
+
+async function preview(ref, kind) {
+  const heading = document.createElement("h4");
+  heading.textContent = ref + " · " + kind;
+  const excerpt = document.createElement("p");
+  excerpt.setAttribute("role", "status");
+  excerpt.textContent = "Loading preview…";
+  const open = document.createElement("button");
+  open.textContent = "Open passage";
+  open.onclick = () => {
+    closeXrefMap();
+    loadPassage(ref, { context: true });
+  };
+  bodyPanel.replaceChildren(heading, excerpt, open);
+  dialog.scrollTop = 0;
+  open.focus({ preventScroll: true });
+  try {
+    const response = await fetch("/api/preview?refs=" + encodeURIComponent(ref));
+    if (!response.ok) throw new Error();
+    const text = (await response.json())[ref];
+    excerpt.textContent = text ? text + " — BSB" : "Preview unavailable";
+  } catch {
+    excerpt.textContent = "Could not load preview";
+  }
+}
