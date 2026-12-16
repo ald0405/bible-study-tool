@@ -1376,3 +1376,49 @@ mark {
 @media(prefers-reduced-motion:reduce) {
   * { transition:none !important; animation:none !important }
 }
+
+#study-switch, #comment-authors, .comment-nav {
+  display:flex;
+  align-items:center;
+  gap:.35rem;
+  flex-wrap:wrap;
+}
+#study-switch button, #commentary button {
+  border:1px solid var(--border);
+  border-radius:var(--r-pill);
+  background:var(--surface);
+  color:var(--accent);
+  font:600 .85rem var(--sans);
+  padding:.55rem .75rem;
+  cursor:pointer;
+}
+#study-switch button { flex:1 }
+#study-switch [aria-pressed=true], #commentary [aria-pressed=true] {
+  background:var(--accent);
+  color:var(--surface);
+}
+.commenting > .panel { display:none }
+#commentary button:disabled { opacity:.45; cursor:default }
+#comment-ref { flex:1; font:600 1.1rem var(--serif) }
+#comment-authors { margin:.75rem 0 }
+#comment-text { display:grid; gap:.7rem; min-height:0 }
+#comment-text article {
+  min-width:0;
+  padding:1rem;
+  border-radius:var(--r-lg);
+  background:var(--surface);
+  border:1px solid var(--border);
+  overflow:auto;
+  overflow-wrap:anywhere;
+  max-height:52dvh;
+}
+#comment-text a { color:var(--accent); font:600 .84rem var(--sans) }
+#comment-text p { white-space:pre-line; font:1.07rem/1.65 var(--serif) }
+@media(min-width:901px) {
+  .sidebar.commenting { width:clamp(340px,32vw,480px) }
+  .sidebar.commenting.wide { width:64% }
+  .wide #comment-text.paired { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media(max-width:900px) {
+  #comment-wide { display:none }
+}

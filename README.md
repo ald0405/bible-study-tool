@@ -249,3 +249,26 @@ scripts/setup_data.py    one time NLTK download, run by `make setup`
 - `.env` holds your API keys and is gitignored. Never commit it.
 - `make clean` clears the on disk translation cache (`data/cache/`) if you
   want to force a refresh.
+
+## Local commentary
+
+Run `make commentaries` after setup, then start the server with `make run`.
+Choose Study → Commentary or select a verse number and choose Commentary.
+Try Psalm 23, select Both and use Expand on desktop to read the two authors
+side by side. Click verse text to follow a verse or its number for actions.
+
+The importer verifies the public-domain CrossWire modules for
+[John Calvin](https://www.crosswire.org/sword/modules/ModInfo.jsp?modName=CalvinCommentaries)
+and [Charles Spurgeon](https://www.crosswire.org/sword/modules/ModInfo.jsp?modName=TDavid).
+It stores the downloads and SQLite FTS5 index under `data/cache/commentaries`.
+Rebuild after clearing the cache. The verse counts in `data/kjv_counts.json`
+come from [Scrollmapper's KJV chapter data](https://github.com/scrollmapper/bible_databases/blob/master/formats/json/KJV.json).
+Run `uv run python -m unittest test_commentary` to check the installed index.
+
+Coverage is partial. The importer uses individual Psalm notes and Spurgeon's
+exposition where it can identify verse headings. It omits unrecognised
+sections and the separate anthology of quotations. Other books use Calvin's
+SWORD links, which can refer to a shared passage. Check the linked editions
+for context. The local API supports single verses at
+`/api/commentary?ref=Psalm%2023:2` and phrase search at
+`/api/commentary/search?q=shepherd` (up to 25 snippets).

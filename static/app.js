@@ -483,6 +483,7 @@ function render(data) {
 
   renderTranslationPicker();
   renderGrid(data);
+  refreshCommentary();
   renderTerms(data);
   renderDiscourseMarkers(data);
   renderSentiment(data);
@@ -696,6 +697,10 @@ function renderGrid(data) {
 
       cell.addEventListener("click", e => {
         if (e.target.closest(".ot-quote") || !getSelection().isCollapsed) return;
+        if (e.target !== badge && mode === "Study" && toolsOpen && !commentPanel.hidden && !narrow.matches) {
+          selectVerse(v.id);
+          return;
+        }
         verseActions(badge, v, c);
       });
       grid.appendChild(cell);
@@ -735,6 +740,7 @@ function selectVerse(id) {
   document.querySelectorAll(`.verse-cell[data-verse="${id}"]`).forEach((el) => el.classList.add("selected"));
   renderCrossrefs(id);
   selected = id;
+  refreshCommentary();
 }
 
 function referenceList(container, id) {
@@ -1517,6 +1523,7 @@ function readingCode() {
 
 function updateControls() {
   els.view.dataset.mode = mode;
+  refreshCommentary();
   modeButtons.forEach(b => b.setAttribute("aria-pressed", b.textContent === mode));
   toolsButton.hidden = mode !== "Study";
   toolsButton.textContent = toolsOpen ? "Hide tools" : "Study tools";
@@ -1606,6 +1613,13 @@ function verseActions(origin, verse, code) {
   const url = new URL(location.href);
   url.hash = encodeURIComponent(ref);
   showActions(origin, ref + " · " + code, [
+    ["Commentary", () => {
+      dialog.close();
+      toolsOpen = true;
+      modeButtons[2].click();
+      switchStudy(true);
+      commentTab.focus({ preventScroll: true });
+    }],
     ["Copy", () => copyValue(verse.text + " — " + ref + " (" + code + ")")],
     ["Compare", () => {
       bodyPanel.replaceChildren();
@@ -1643,5 +1657,105 @@ async function preview(ref, kind) {
     excerpt.textContent = text ? text + " — BSB" : "Preview unavailable";
   } catch {
     excerpt.textContent = "Could not load preview";
+  }
+}
+
+// Commentary follows the selected verse independently of analysis overlays.
+const studyTools = document.querySelector("#study-tools");
+const commentTab = document.querySelector("#commentary-tab");
+const analysisTab = document.querySelector("#analysis-tab");
+const commentPanel = document.querySelector("#commentary");
+const commentText = document.querySelector("#comment-text");
+const authorBar = document.querySelector("#comment-authors");
+const wideButton = document.querySelector("#comment-wide");
+const previousNote = document.querySelector("#comment-prev");
+const nextNote = document.querySelector("#comment-next");
+let noteRequest = 0;
+let authorChoice = localStorage.getItem("commentator") || "Calvin";
+
+function switchStudy(commenting) {
+  commentPanel.hidden = !commenting;
+  studyTools.classList.toggle("commenting", commenting);
+  commentTab.setAttribute("aria-pressed", commenting);
+  analysisTab.setAttribute("aria-pressed", !commenting);
+  studyTools.scrollTop = 0;
+  refreshCommentary();
+}
+commentTab.onclick = () => switchStudy(true);
+analysisTab.onclick = () => switchStudy(false);
+wideButton.onclick = () => {
+  const wide = studyTools.classList.toggle("wide");
+  wideButton.setAttribute("aria-pressed", wide);
+  wideButton.textContent = wide ? "Collapse" : "Expand";
+};
+
+function stepComment(delta) {
+  const id = verseIds[verseIds.indexOf(selected || verseIds[0]) + delta];
+  if (!id) return;
+  selectVerse(id);
+  els.grid.querySelector('[data-verse="' + id + '"]')?.scrollIntoView({block:"center"});
+}
+previousNote.onclick = () => stepComment(-1);
+nextNote.onclick = () => stepComment(1);
+
+async function refreshCommentary() {
+  const ticket = ++noteRequest;
+  if (mode !== "Study" || !toolsOpen || commentPanel.hidden || !currentData || !verseIds.length) return;
+  const id = selected || verseIds[0];
+  const ref = currentData.reference.book_name + " " + id;
+  previousNote.disabled = id === verseIds[0];
+  nextNote.disabled = id === verseIds.at(-1);
+  document.querySelector("#comment-ref").textContent = ref;
+  authorBar.replaceChildren();
+  commentText.textContent = "Loading commentary…";
+  try {
+    const response = await fetch("/api/commentary?ref=" + encodeURIComponent(ref));
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (ticket !== noteRequest) return;
+    if (!data.installed) commentText.textContent = "Run make commentaries to install the local library.";
+    else if (!data.entries.length) commentText.textContent = "No commentary indexed for this verse.";
+    else showNotes(data.entries);
+  } catch {
+    if (ticket === noteRequest) commentText.textContent = "Commentary unavailable. Reopen this panel to retry.";
+  }
+}
+
+function showNotes(entries) {
+  const authors = [...new Set(entries.map(row => row.author))];
+  const options = authors.length > 1 ? [...authors, "Both"] : authors;
+  const active = options.includes(authorChoice) ? authorChoice : authors[0];
+  authorBar.replaceChildren();
+  commentText.replaceChildren();
+  commentText.classList.toggle("paired", active === "Both");
+  for (const name of options) {
+    const button = document.createElement("button");
+    button.textContent = name;
+    button.setAttribute("aria-pressed", name === active);
+    button.onclick = () => {
+      authorChoice = name;
+      localStorage.setItem("commentator", name);
+      showNotes(entries);
+      authorBar.querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+    };
+    authorBar.append(button);
+  }
+  for (const name of authors) {
+    if (active !== name && active !== "Both") continue;
+    const article = document.createElement("article");
+    article.tabIndex = 0;
+    const source = document.createElement("a");
+    const calvin = name === "Calvin";
+    source.href = "https://www.crosswire.org/sword/modules/ModInfo.jsp?modName=" + (calvin ? "CalvinCommentaries" : "TDavid");
+    source.target = "_blank";
+    source.rel = "noopener";
+    source.textContent = calvin ? "John Calvin · Collected Commentaries ↗" : "C. H. Spurgeon · The Treasury of David ↗";
+    article.append(source);
+    for (const row of entries.filter(row => row.author === name)) {
+      const text = document.createElement("p");
+      text.textContent = row.body;
+      article.append(text);
+    }
+    commentText.append(article);
   }
 }
